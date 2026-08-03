@@ -1,17 +1,19 @@
 # Lutron Fader Card
 
-This custom Lovelace card is bundled with the Lutron Fader integration.
+This custom Lovelace card is a companion to the [Lutron Fader](https://github.com/rblancarte/lutron-fader) integration.
 
 ## Installation
 
-The card is automatically available after installing the integration. You just need to add it to your Lovelace resources:
+### Step 1: Download the Card
 
-### Step 1: Add the Resource
+Download `lutron-fader-card.js` from the [latest release](https://github.com/rblancarte/lutron-fader-card/releases) and copy it to your Home Assistant `config/www/` directory.
+
+### Step 2: Add the Resource
 
 Go to **Settings → Dashboards → Resources** (☰ menu in top right → Resources)
 
 Click **"+ Add Resource"** and enter:
-- **URL**: `/lutron_fader_static/lutron-fader-card.js`
+- **URL**: `/local/lutron-fader-card.js`
 - **Resource type**: **JavaScript Module**
 
 ### Step 2: Use the Card

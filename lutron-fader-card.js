@@ -2,8 +2,14 @@ class LutronFaderCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: 'open' });
-    this._fadeTime = 0;
     this._initialized = false;
+    // Stashed refs set in _buildCard; used by _updateState and _setControlsDisabled
+    this._slider = null;
+    this._startButton = null;
+    this._offButton = null;
+    this._fadeHours = null;
+    this._fadeMinutes = null;
+    this._fadeSeconds = null;
   }
 
   setConfig(config) {
@@ -20,14 +26,39 @@ class LutronFaderCard extends HTMLElement {
     const stateObj = hass.states[entityId];
 
     if (!this._initialized) {
-      this._buildCard(stateObj);
-      this._initialized = true;
+      if (stateObj) {
+        this._buildCard(stateObj);
+        this._initialized = true;
+      } else {
+        this._renderWaiting();
+        return;
+      }
     }
 
     this._updateState(stateObj);
   }
 
+  _renderWaiting() {
+    this.shadowRoot.innerHTML = `
+      <ha-card style="
+        background: var(--ha-card-background, var(--card-background-color, white));
+        border-radius: var(--ha-card-border-radius, 12px);
+        box-shadow: var(--ha-card-box-shadow, 0 2px 8px rgba(0,0,0,0.1));
+        padding: 16px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 80px;
+        color: var(--secondary-text-color);
+        font-size: 14px;
+      ">Waiting for ${this.config.entity}&hellip;</ha-card>
+    `;
+  }
+
   _buildCard(stateObj) {
+    // Clear any content from _renderWaiting (or a previous build)
+    this.shadowRoot.innerHTML = '';
+
     const card = document.createElement('ha-card');
     this.content = document.createElement('div');
     this.content.style.padding = '16px';
@@ -64,6 +95,10 @@ class LutronFaderCard extends HTMLElement {
       }
       .state-badge.off {
         background: var(--disabled-text-color);
+        color: white;
+      }
+      .state-badge.unavailable {
+        background: var(--warning-color, #ff9800);
         color: white;
       }
       .current-state {
@@ -170,6 +205,12 @@ class LutronFaderCard extends HTMLElement {
       .off-button:active {
         opacity: 0.8;
       }
+      button:disabled,
+      input:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+        pointer-events: none;
+      }
       .brightness-display {
         text-align: center;
         font-size: 16px;
@@ -211,10 +252,10 @@ class LutronFaderCard extends HTMLElement {
     this.shadowRoot.appendChild(style);
 
     const entityId = this.config.entity;
-    const isOn = stateObj && stateObj.state === 'on';
-    const brightness = stateObj && stateObj.attributes.brightness || 0;
+    const isOn = stateObj.state === 'on';
+    const brightness = stateObj?.attributes?.brightness ?? 0;
     const brightnessPercent = Math.round((brightness / 255) * 100);
-    const name = this.config.name || (stateObj && stateObj.attributes.friendly_name) || entityId;
+    const name = this.config.name || stateObj.attributes.friendly_name || entityId;
 
     this.content.innerHTML = `
       <div class="header">
@@ -257,19 +298,21 @@ class LutronFaderCard extends HTMLElement {
       </div>
     `;
 
-    const slider = this.content.querySelector('#brightness-slider');
+    // Stash refs so _updateState and _setControlsDisabled can reach them without querySelector
+    this._slider = this.content.querySelector('#brightness-slider');
+    this._startButton = this.content.querySelector('#start-button');
+    this._offButton = this.content.querySelector('#off-button');
+    this._fadeHours = this.content.querySelector('#fade-hours');
+    this._fadeMinutes = this.content.querySelector('#fade-minutes');
+    this._fadeSeconds = this.content.querySelector('#fade-seconds');
+
     const brightnessDisplay = this.content.querySelector('#brightness-value');
-    const fadeHours = this.content.querySelector('#fade-hours');
-    const fadeMinutes = this.content.querySelector('#fade-minutes');
-    const fadeSeconds = this.content.querySelector('#fade-seconds');
     const fadeTimeError = this.content.querySelector('#fade-time-error');
-    const startButton = this.content.querySelector('#start-button');
-    const offButton = this.content.querySelector('#off-button');
 
     const getFadeSeconds = () => {
-      const h = parseInt(fadeHours.value) || 0;
-      const m = parseInt(fadeMinutes.value) || 0;
-      const s = parseInt(fadeSeconds.value) || 0;
+      const h = parseInt(this._fadeHours.value) || 0;
+      const m = parseInt(this._fadeMinutes.value) || 0;
+      const s = parseInt(this._fadeSeconds.value) || 0;
       return h * 3600 + m * 60 + s;
     };
 
@@ -283,24 +326,24 @@ class LutronFaderCard extends HTMLElement {
       return true;
     };
 
-    slider.addEventListener('input', (e) => {
+    this._slider.addEventListener('input', (e) => {
       brightnessDisplay.textContent = e.target.value;
     });
 
-    [fadeHours, fadeMinutes, fadeSeconds].forEach(input => {
+    [this._fadeHours, this._fadeMinutes, this._fadeSeconds].forEach(input => {
       input.addEventListener('input', validateFadeTime);
     });
 
-    startButton.addEventListener('click', () => {
+    this._startButton.addEventListener('click', () => {
       if (!validateFadeTime()) return;
       this._hass.callService('light', 'turn_on', {
         entity_id: entityId,
-        brightness_pct: parseInt(slider.value),
+        brightness_pct: parseInt(this._slider.value),
         transition: getFadeSeconds()
       });
     });
 
-    offButton.addEventListener('click', () => {
+    this._offButton.addEventListener('click', () => {
       if (!validateFadeTime()) return;
       this._hass.callService('light', 'turn_off', {
         entity_id: entityId,
@@ -309,19 +352,33 @@ class LutronFaderCard extends HTMLElement {
     });
   }
 
+  _setControlsDisabled(disabled) {
+    [this._slider, this._startButton, this._offButton,
+     this._fadeHours, this._fadeMinutes, this._fadeSeconds].forEach(el => {
+      if (el) el.disabled = disabled;
+    });
+  }
+
   _updateState(stateObj) {
     if (!this.content) return;
 
+    const badge = this.content.querySelector('#state-badge');
+
     if (!stateObj) {
-      this.content.innerHTML = `<div class="error">Entity ${this.config.entity} not found</div>`;
+      if (badge) {
+        badge.textContent = 'UNAVAILABLE';
+        badge.className = 'state-badge unavailable';
+      }
+      this._setControlsDisabled(true);
       return;
     }
 
+    this._setControlsDisabled(false);
+
     const isOn = stateObj.state === 'on';
-    const brightness = stateObj.attributes.brightness || 0;
+    const brightness = stateObj?.attributes?.brightness ?? 0;
     const brightnessPercent = Math.round((brightness / 255) * 100);
 
-    const badge = this.content.querySelector('#state-badge');
     if (badge) {
       badge.textContent = isOn ? 'ON' : 'OFF';
       badge.className = `state-badge ${isOn ? 'on' : 'off'}`;
