@@ -51,8 +51,9 @@ class LutronFaderCard extends HTMLElement {
         min-height: 80px;
         color: var(--secondary-text-color);
         font-size: 14px;
-      ">Waiting for ${this.config.entity}&hellip;</ha-card>
+      "></ha-card>
     `;
+    this.shadowRoot.querySelector('ha-card').textContent = `Waiting for ${this.config.entity}…`;
   }
 
   _buildCard(stateObj) {
@@ -259,7 +260,7 @@ class LutronFaderCard extends HTMLElement {
 
     this.content.innerHTML = `
       <div class="header">
-        <div class="entity-name">${name}</div>
+        <div class="entity-name" id="entity-name"></div>
         <div class="state-badge ${isOn ? 'on' : 'off'}" id="state-badge">
           ${isOn ? 'ON' : 'OFF'}
         </div>
@@ -298,6 +299,9 @@ class LutronFaderCard extends HTMLElement {
       </div>
     `;
 
+    // Set the name as text, not HTML — friendly names are user-controlled
+    this.content.querySelector('#entity-name').textContent = name;
+
     // Stash refs so _updateState and _setControlsDisabled can reach them without querySelector
     this._slider = this.content.querySelector('#brightness-slider');
     this._startButton = this.content.querySelector('#start-button');
@@ -334,9 +338,18 @@ class LutronFaderCard extends HTMLElement {
       input.addEventListener('input', validateFadeTime);
     });
 
+    // Surface service failures (e.g. hub didn't acknowledge) instead of failing silently
+    const callService = (service, data) => {
+      fadeTimeError.style.display = 'none';
+      Promise.resolve(this._hass.callService('light', service, data)).catch((err) => {
+        fadeTimeError.textContent = `Command failed: ${err?.message || err}`;
+        fadeTimeError.style.display = 'block';
+      });
+    };
+
     this._startButton.addEventListener('click', () => {
       if (!validateFadeTime()) return;
-      this._hass.callService('light', 'turn_on', {
+      callService('turn_on', {
         entity_id: entityId,
         brightness_pct: parseInt(this._slider.value),
         transition: getFadeSeconds()
@@ -345,7 +358,7 @@ class LutronFaderCard extends HTMLElement {
 
     this._offButton.addEventListener('click', () => {
       if (!validateFadeTime()) return;
-      this._hass.callService('light', 'turn_off', {
+      callService('turn_off', {
         entity_id: entityId,
         transition: getFadeSeconds()
       });
@@ -364,7 +377,7 @@ class LutronFaderCard extends HTMLElement {
 
     const badge = this.content.querySelector('#state-badge');
 
-    if (!stateObj) {
+    if (!stateObj || stateObj.state === 'unavailable') {
       if (badge) {
         badge.textContent = 'UNAVAILABLE';
         badge.className = 'state-badge unavailable';
